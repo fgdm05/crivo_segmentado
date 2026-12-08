@@ -1,10 +1,12 @@
-use std::{thread, sync::Mutex};
+use std::{thread};
 use bitvec::prelude::*;
 use std::env;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 const BITS: usize = usize::BITS as usize;
 
-const BLOCO_BYTES: usize = 780 * 1024;
+const BLOCO_BYTES: usize = 32 * 1024;
 const BLOCO_PALAVRAS: usize = BLOCO_BYTES / std::mem::size_of::<usize>();
 
 fn validar_entrada(args: &Vec<String>) -> Result<(u64, usize), String> {
@@ -109,17 +111,27 @@ fn primos_nt(crivo: &mut BitVec<usize, Lsb0>, n: usize, n_threads: usize) -> Res
     let idx_max = (n - 1) / 2;
     let palavra_ini = (limite / 2 + 1) / BITS;
     let restantes = &mut crivo.as_raw_mut_slice()[palavra_ini..];
+    
+    let total_palavras = restantes.len();
+    let total_blocos = total_palavras.div_ceil(BLOCO_PALAVRAS);
+    let proximo_bloco = AtomicUsize::new(0);
+    let base_addr = restantes.as_mut_ptr() as usize;
 
-    let fila = Mutex::new(restantes.chunks_mut(BLOCO_PALAVRAS).enumerate());
-    let fila = &fila;
+    let contador = &proximo_bloco;
     let base = &primos_base;
  
     thread::scope(|s| {
         for _ in 0..n_threads {
             s.spawn(move || loop {
-                let proximo = fila.lock().unwrap().next();
-                let Some((k, chunk)) = proximo else { break };
- 
+                let k = contador.fetch_add(1, Ordering::Relaxed);
+                if k >= total_blocos { break; }
+
+                let inicio = k * BLOCO_PALAVRAS;
+                let qtd = BLOCO_PALAVRAS.min(total_palavras - inicio);
+                let chunk = unsafe {
+                    std::slice::from_raw_parts_mut((base_addr as *mut usize).add(inicio), qtd)
+                };
+                
                 let idx_inicio = (palavra_ini + k * BLOCO_PALAVRAS) * BITS;
                 let bloco = BitSlice::<usize, Lsb0>::from_slice_mut(chunk);
                 calcular_crivo(bloco, idx_inicio, base, idx_max);
