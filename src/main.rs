@@ -73,7 +73,11 @@ fn primeiro_idx(idx: usize, p: usize) -> usize {
     if m % 2 == 0 { m += p; }
     (m - 1) / 2
 }
-
+/// Considere que raw é um array de inteiros de 64 bits (`usize`) 
+/// Considere também que o processador carrega 1 número de 64 bits de uma vez
+/// Nosso objetivo é achar qual bit estamos manipulando
+/// raw[0] - bits de 0 a 63
+/// raw[1] = bits de 64 a 127...
 fn calcular_crivo(
     bloco: &mut BitSlice<usize, Lsb0>,
     idx_inicio: usize,
@@ -81,11 +85,35 @@ fn calcular_crivo(
     idx_max: usize,
 ) {
     let idx_fim = (idx_inicio + bloco.len() - 1).min(idx_max);
+    if idx_inicio > idx_fim { return; }
+    let fim_relativo = idx_fim - idx_inicio;
+    let raw = match bloco.domain_mut() {
+        bitvec::domain::Domain::Region { body, .. } => body,
+        _ => return,
+    };
 
     for &primo in primos_base {
         let k = primeiro_idx(idx_inicio, primo);
-        for j in (k..=idx_fim).step_by(primo) {
-            bloco.set(j - idx_inicio, false);
+        let mut j = k - idx_inicio;
+        
+        while j <= fim_relativo  {
+            let word_idx = j >> 6; // Acha em qual usize ele está (j / 64)
+            let bit_idx = j & 63; // Acha o bit que estamos manipulando dentro do usize (j % 64)
+            
+            // Aqui precisamos zerar o bit alvo sem alterar os outros do usize:
+            // 1. 1usize << 2    -> empurra o bit 1 para posição certa           (ex: bit_idx = 2    -> 0000 0100)
+            // 2. !(...)         -> inverte todos os bits para criar uma máscara (ex: !(0000 0100)   -> 1111 1011)
+            // 3. &= ...         -> aplica AND bitwise no usize, zerando só onde tem 0 na máscara
+
+            // exemplo em um processador de 8 bits para zera o bit 2
+            //   1111 1111  (valor atual na memória)
+            // & 1111 1011  (máscara invertida)
+            // -----------
+            //   1111 1011  (apenas o bit 2 foi apagado)
+            unsafe {
+                *raw.get_unchecked_mut(word_idx) &= !(1usize << bit_idx);
+            }
+            j += primo;
         }
     }
 }
